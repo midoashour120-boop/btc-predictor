@@ -1,0 +1,149 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC Predictor</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1220;color:#fff;font-family:Arial,sans-serif;padding:18px}
+main{max-width:650px;margin:auto}
+h1{text-align:center;color:#f5b82e}
+.card{background:#172337;padding:18px;border-radius:14px;margin:14px 0}
+.price{text-align:center;font-size:32px;font-weight:bold;color:#f5b82e}
+.muted{color:#aab6c8;text-align:center}
+.signal{text-align:center;font-size:30px;font-weight:bold;padding:15px}
+.up{color:#22d68a}.down{color:#ff6575}.wait{color:#f5b82e}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:#223149;padding:13px;border-radius:10px;text-align:center}
+.stat b{display:block;margin-top:8px;font-size:19px}
+button{width:100%;padding:13px;border:0;border-radius:9px;background:#f5b82e;font-size:17px;font-weight:bold}
+small{color:#aab6c8}
+</style>
+</head>
+<body>
+<main>
+<h1>₿ BTC PREDICTOR</h1>
+<p class="muted">تحليل البيتكوين كل 5 دقائق</p>
+
+<div class="card">
+<p class="muted">سعر BTC / USDT</p>
+<div class="price" id="price">جاري التحميل...</div>
+<p class="muted" id="updated">بانتظار بيانات Binance</p>
+</div>
+
+<div class="card">
+<p class="muted">التوقع القادم</p>
+<div class="signal wait" id="signal">جاري التحليل</div>
+<p class="muted" id="reason">يتم تحميل بيانات السوق</p>
+</div>
+
+<div class="grid">
+<div class="stat">RSI 14<b id="rsi">--</b></div>
+<div class="stat">EMA 9<b id="ema9">--</b></div>
+<div class="stat">EMA 21<b id="ema21">--</b></div>
+<div class="stat">MACD<b id="macd">--</b></div>
+</div>
+
+<div class="card">
+<p class="muted">الوقت حتى التحديث القادم</p>
+<div class="price" id="timer">05:00</div>
+</div>
+
+<div class="card">
+<p class="muted">سجل التوقعات</p>
+<div id="history">لا توجد توقعات بعد</div>
+</div>
+
+<button onclick="updateData()">تحديث التحليل الآن</button>
+<p class="muted"><small>المصدر: بيانات السوق العامة من Binance</small></p>
+<p class="muted"><small>الأداة تجريبية وليست توصية مالية. لا تضمن صحة التوقعات أو الأرباح.</small></p>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+let history=[];
+let lastPrediction="";
+
+function ema(values,period){
+ let k=2/(period+1), result=values[0];
+ for(let i=1;i<values.length;i++)
+ result=values[i]*k+result*(1-k);
+ return result;
+}
+
+function rsi(values,period=14){
+ let gains=0,losses=0;
+ for(let i=values.length-period;i<values.length;i++){
+  let d=values[i]-values[i-1];
+  if(d>0)gains+=d;else losses-=d;
+ }
+ if(losses===0)return 100;
+ return 100-(100/(1+gains/losses));
+}
+
+async function updateData(){
+ $("signal").textContent="جاري التحليل...";
+ $("signal").className="signal wait";
+ try{
+  const response=await fetch(
+   "https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=5m&limit=100"
+  );
+  if(!response.ok)throw Error("تعذر الوصول لبيانات Binance");
+  const data=await response.json();
+  const closes=data.map(x=>Number(x[4]));
+  const price=closes[closes.length-1];
+  const e9=ema(closes.slice(-40),9);
+  const e21=ema(closes.slice(-70),21);
+  const rv=rsi(closes);
+  const fast=ema(closes.slice(-40),12);
+  const slow=ema(closes.slice(-70),26);
+  const macd=fast-slow;
+  let score=0;
+  if(e9>e21)score++;
+  if(e9<e21)score--;
+  if(rv>55)score++;
+  if(rv<45)score--;
+  if(macd>0)score++;
+  if(macd<0)score--;
+  let signal="NO TRADE",cls="wait",reason="الإشارات غير متوافقة";
+  if(score>=2){signal="UP ⬆";cls="up";reason="المؤشرات تميل إلى الصعود";}
+  if(score<=-2){signal="DOWN ⬇";cls="down";reason="المؤشرات تميل إلى الهبوط";}
+  $("price").textContent=price.toLocaleString("en-US",{maximumFractionDigits:2})+" USDT";
+  $("rsi").textContent=rv.toFixed(2);
+  $("ema9").textContent=e9.toFixed(2);
+  $("ema21").textContent=e21.toFixed(2);
+  $("macd").textContent=macd.toFixed(2);
+  $("signal").textContent=signal;
+  $("signal").className="signal "+cls;
+  $("reason").textContent=reason+" | قوة الإشارة: "+score+"/3";
+  $("updated").textContent="آخر تحديث: "+new Date().toLocaleTimeString("ar-EG");
+  if(lastPrediction!==signal){
+   history.unshift({time:new Date().toLocaleTimeString("ar-EG"),signal,price});
+   lastPrediction=signal;
+   history=history.slice(0,10);
+   $("history").innerHTML=history.map(x=>
+    `<p>${x.time} — ${x.signal} — ${x.price.toFixed(2)} USDT</p>`
+   ).join("");
+  }
+ }catch(e){
+  $("signal").textContent="تعذر التحميل";
+  $("reason").textContent=e.message;
+ }
+}
+
+function countdown(){
+ let seconds=300-Math.floor(Date.now()/1000)%300;
+ $("timer").textContent=
+  String(Math.floor(seconds/60)).padStart(2,"0")+":"+
+  String(seconds%60).padStart(2,"0");
+ if(seconds===300)updateData();
+}
+updateData();
+countdown();
+setInterval(countdown,1000);
+setInterval(updateData,300000);
+</script>
+</body>
+</html>
